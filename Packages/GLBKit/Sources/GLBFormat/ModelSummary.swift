@@ -38,6 +38,12 @@ public struct ModelSummary: Sendable, Equatable {
         self.renderNotes = renderNotes
     }
 
+    /// The name a clip shows: its own, or "Animation n" (from 1) when it has none.
+    public static func animationDisplayName(_ name: String?, index: Int) -> String {
+        if let name, !name.isEmpty { return name }
+        return "Animation \(index + 1)"
+    }
+
     public var hasGeometry: Bool { vertexCount > 0 }
     public var isApproximate: Bool { !renderNotes.isEmpty }
 }
