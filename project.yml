@@ -23,6 +23,11 @@ targets:
     platform: macOS
     sources:
       - path: App
+      # The licences require their text to ship with the binaries; the About panel shows the notices.
+      - path: LICENSE
+        buildPhase: resources
+      - path: THIRD-PARTY-NOTICES.md
+        buildPhase: resources
     dependencies:
       - package: GLBKit
         products: [GLBFormat, GLBRender, GLBUI]
