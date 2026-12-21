@@ -1,0 +1,24 @@
+{
+  "originHash" : "003f2d094a65551798d36ce3378df27e436a8ce5ce75be364776aa948e572279",
+  "pins" : [
+    {
+      "identity" : "dracoswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/warrenm/DracoSwift",
+      "state" : {
+        "revision" : "61b625a44a3b1f6256dc13008686cc7e73192883",
+        "version" : "1.5.9"
+      }
+    },
+    {
+      "identity" : "gltfkit2",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/warrenm/GLTFKit2",
+      "state" : {
+        "revision" : "c6d8039267f39ef3b5a3526bf843bf9a9a04860c",
+        "version" : "0.5.16"
+      }
+    }
+  ],
+  "version" : 3
+}

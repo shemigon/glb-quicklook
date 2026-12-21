@@ -1,0 +1,24 @@
+# Generated
+*.xcodeproj/
+build/
+DerivedData/
+.build/
+.swiftpm/
+*.dmg
+*.xcarchive
+
+# Local overrides — never committed
+Config/Local.xcconfig
+
+# Downloaded sample models (scripts/fetch-samples.sh)
+samples/
+
+.DS_Store
+
+# Written by `xcodegen generate` from project.yml, the one owner of Info.plist keys and entitlements
+App/Info.plist
+App/GLBLook.entitlements
+PreviewExtension/Info.plist
+PreviewExtension/GLBLookPreview.entitlements
+ThumbnailExtension/Info.plist
+ThumbnailExtension/GLBLookThumbnail.entitlements

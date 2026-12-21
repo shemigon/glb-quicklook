@@ -1,0 +1,147 @@
+name: GLBLook
+options:
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+  configs:
+    Debug:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: YES
+packages:
+  GLBKit:
+    path: Packages/GLBKit
+
+targets:
+  GLBLook:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    dependencies:
+      - package: GLBKit
+        products: [GLBFormat, GLBRender, GLBUI]
+      - target: GLBLookPreview
+      - target: GLBLookThumbnail
+    settings:
+      base:
+        PRODUCT_NAME: GLBLook
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).glblook
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.graphics-design
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Up To Speed LLC. MIT License."
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: GLBLook
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: glTF Binary Model
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.khronos.glb]
+          - CFBundleTypeName: glTF Model
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.khronos.gltf]
+        # macOS already declares both types; imported here so they resolve even where it doesn't.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.khronos.glb
+            UTTypeDescription: glTF Binary Model
+            UTTypeConformsTo: [public.data, public.3d-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [glb]
+              public.mime-type: [model/gltf-binary]
+          - UTTypeIdentifier: org.khronos.gltf
+            UTTypeDescription: glTF Model
+            UTTypeConformsTo: [public.data, public.3d-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [gltf]
+              public.mime-type: [model/gltf+json]
+    entitlements:
+      path: App/GLBLook.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+
+  GLBLookPreview:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: PreviewExtension
+    dependencies:
+      - package: GLBKit
+        products: [GLBFormat, GLBRender, GLBUI]
+      - sdk: Quartz.framework
+    settings:
+      base:
+        PRODUCT_NAME: GLBLookPreview
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).glblook.preview
+        SKIP_INSTALL: YES
+    info:
+      path: PreviewExtension/Info.plist
+      properties:
+        CFBundleDisplayName: GLBLook Preview
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.preview
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PreviewViewController
+          NSExtensionAttributes:
+            QLSupportedContentTypes: [org.khronos.glb, org.khronos.gltf]
+            QLSupportsSearchableItems: false
+            QLIsDataBasedPreview: false
+    entitlements:
+      path: PreviewExtension/GLBLookPreview.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+
+  GLBLookThumbnail:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: ThumbnailExtension
+    dependencies:
+      - package: GLBKit
+        products: [GLBFormat, GLBRender]
+      - sdk: QuickLookThumbnailing.framework
+    settings:
+      base:
+        PRODUCT_NAME: GLBLookThumbnail
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).glblook.thumbnail
+        SKIP_INSTALL: YES
+    info:
+      path: ThumbnailExtension/Info.plist
+      properties:
+        CFBundleDisplayName: GLBLook Thumbnail
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.thumbnail
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ThumbnailProvider
+          NSExtensionAttributes:
+            QLSupportedContentTypes: [org.khronos.glb, org.khronos.gltf]
+            QLThumbnailMinimumDimension: 32
+    entitlements:
+      path: ThumbnailExtension/GLBLookThumbnail.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+
+schemes:
+  GLBLook:
+    build:
+      targets:
+        GLBLook: all
+    run:
+      config: Debug
+    archive:
+      config: Release
