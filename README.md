@@ -174,5 +174,10 @@ GLBLook is released under the [MIT License](LICENSE). It uses GLTFKit2, DracoSwi
 one Poly Haven HDR environment map. Their licences are in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-Sample models shown in the screenshots:
-<!-- SPIKE: list each model used in docs/screenshots/*.png with title, author, source URL and licence (add attribution where the licence requires it). -->
+The sample models in the screenshots come from the
+[Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), all
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- [Avocado](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Avocado), [Boom Box](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoomBox) and [Water Bottle](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/WaterBottle): Microsoft, 2017
+- [Sheen Chair](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/SheenChair): Eric Chadwick, 2020, for Wayfair, LLC
+- [Toy Car](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/ToyCar): Guido Odendahl and Eric Chadwick, 2020
