@@ -79,9 +79,10 @@ class GLTFAnimatedVector3 : GLTFAnimatedValue {
     let values: [SIMD3<Float>]
     let interpolation: GLTFInterpolationMode
 
-    init(keyTimes: [Float], values: [SIMD3<Float>], interpolation: GLTFInterpolationMode) {
-        precondition(((interpolation == .cubic) && (values.count == keyTimes.count * 3)) ||
-                     (values.count == keyTimes.count))
+    // GLBLook: throws instead of trapping, and a cubic sampler needs exactly three values per key
+    // (the upstream precondition let one value per key through, which `value(at:)` overruns).
+    init(keyTimes: [Float], values: [SIMD3<Float>], interpolation: GLTFInterpolationMode) throws {
+        try checkValueCount(values.count, keyTimes: keyTimes, interpolation: interpolation)
 
         self.keyTimes = keyTimes
         self.values = values
@@ -121,7 +122,8 @@ class GLTFAnimatedQuaternion : GLTFAnimatedValue {
     let values: [SIMD4<Float>]
     let interpolation: GLTFInterpolationMode
 
-    init(keyTimes: [Float], values: [simd_quatf], interpolation: GLTFInterpolationMode) {
+    init(keyTimes: [Float], values: [simd_quatf], interpolation: GLTFInterpolationMode) throws {
+        try checkValueCount(values.count, keyTimes: keyTimes, interpolation: interpolation) // GLBLook
         self.keyTimes = keyTimes
         self.values = values.map { $0.vector }
         self.interpolation = interpolation
@@ -163,9 +165,10 @@ class GLTFTransformSampler {
     let scale: GLTFAnimatedVector3
     let hasStepChannel: Bool
 
+    // GLBLook: throws on unreadable or malformed samplers; the caller skips and reports the clip.
     init(target: GLTFNode, translationChannel: GLTFAnimationChannel?,
          rotationChannel: GLTFAnimationChannel?, scaleChannel: GLTFAnimationChannel?,
-         maximumSampleInterval: Float)
+         maximumSampleInterval: Float) throws
     {
         var minTime: Float = .infinity, maxTime: Float = -.infinity
         for channel in [translationChannel, rotationChannel, scaleChannel] {
@@ -180,9 +183,10 @@ class GLTFTransformSampler {
         var translationTimes = [minTime]; var translationValues = [target.translation]
         var translationInterp = GLTFInterpolationMode.linear
         if let sampler = translationChannel?.sampler,
-           let times = packedFloatArray(for: sampler.input),
-           let values = packedFloat3Array(for: sampler.output)
+           let times = try packedFloatArray(for: sampler.input),
+           let values = try packedFloat3Array(for: sampler.output)
         {
+            try checkKeyTimes(times) // GLBLook
             translationTimes = times
             translationValues = values
             translationInterp = sampler.interpolationMode
@@ -191,9 +195,10 @@ class GLTFTransformSampler {
         var rotationTimes = [minTime]; var rotationValues = [target.rotation]
         var rotationInterp = GLTFInterpolationMode.linear
         if let sampler = rotationChannel?.sampler,
-           let times = packedFloatArray(for: sampler.input),
-           let values = packedQuatfArray(for: sampler.output)
+           let times = try packedFloatArray(for: sampler.input),
+           let values = try packedQuatfArray(for: sampler.output)
         {
+            try checkKeyTimes(times) // GLBLook
             rotationTimes = times
             rotationValues = values
             rotationInterp = sampler.interpolationMode
@@ -201,9 +206,10 @@ class GLTFTransformSampler {
         var scaleTimes = [minTime]; var scaleValues = [target.scale]
         var scaleInterp = GLTFInterpolationMode.linear
         if let sampler = scaleChannel?.sampler,
-           let times = packedFloatArray(for: sampler.input),
-           let values = packedFloat3Array(for: sampler.output)
+           let times = try packedFloatArray(for: sampler.input),
+           let values = try packedFloat3Array(for: sampler.output)
         {
+            try checkKeyTimes(times) // GLBLook
             scaleTimes = times
             scaleValues = values
             scaleInterp = sampler.interpolationMode
@@ -212,13 +218,21 @@ class GLTFTransformSampler {
         endTime = maxTime
         hasStepChannel = (translationInterp == .step) || (rotationInterp == .step) || (scaleInterp == .step)
 
-        translation = GLTFAnimatedVector3(keyTimes: translationTimes, values: translationValues, interpolation: translationInterp)
-        rotation = GLTFAnimatedQuaternion(keyTimes: rotationTimes, values: rotationValues, interpolation: rotationInterp)
-        scale = GLTFAnimatedVector3(keyTimes: scaleTimes, values: scaleValues, interpolation: scaleInterp)
+        translation = try GLTFAnimatedVector3(keyTimes: translationTimes, values: translationValues, interpolation: translationInterp)
+        rotation = try GLTFAnimatedQuaternion(keyTimes: rotationTimes, values: rotationValues, interpolation: rotationInterp)
+        scale = try GLTFAnimatedVector3(keyTimes: scaleTimes, values: scaleValues, interpolation: scaleInterp)
 
         let duration = maxTime - minTime
         let averageKeyDuration = duration / Float(max(translationTimes.count, max(rotationTimes.count, scaleTimes.count)))
         recommendedSampleInterval = duration > 0 ? min(averageKeyDuration, maximumSampleInterval) : maximumSampleInterval
+    }
+}
+
+// GLBLook: one value per key, three (in-tangent, value, out-tangent) for cubic, at least one key.
+private func checkValueCount(_ count: Int, keyTimes: [Float], interpolation: GLTFInterpolationMode) throws {
+    let expected = interpolation == .cubic ? keyTimes.count * 3 : keyTimes.count
+    guard !keyTimes.isEmpty, count == expected else {
+        throw GLTFConverterError.invalidAnimation("sampler value count")
     }
 }
 

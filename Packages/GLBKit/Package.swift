@@ -23,7 +23,7 @@ let package = Package(
         // Kept in Swift 5 language mode to keep the diff against upstream small.
         .target(
             name: "GLTFConverter",
-            dependencies: [.product(name: "GLTFKit2", package: "GLTFKit2")],
+            dependencies: ["GLBFormat", .product(name: "GLTFKit2", package: "GLTFKit2")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
 
@@ -48,8 +48,14 @@ let package = Package(
         .target(name: "GLBUI", dependencies: ["GLBFormat", "GLBRender"]),
 
         .testTarget(name: "GLBFormatTests", dependencies: ["GLBFormat"]),
-        .testTarget(name: "GLBRenderTests", dependencies: ["GLBRender", "GLBFormat"],
+        .testTarget(name: "GLBRenderTests",
+                    dependencies: ["GLBRender", "GLBFormat", "GLTFConverter", "GLBDraco", "GLBDracoTestSupport",
+                                   .product(name: "GLTFKit2", package: "GLTFKit2")],
                     resources: [.copy("Fixtures")]),
+        // Test-only: Draco's encoder, so the decoder plugin is tested against real encoder output.
+        .target(name: "GLBDracoTestSupport",
+                dependencies: [.product(name: "DracoSwift", package: "DracoSwift")],
+                path: "Tests/GLBDracoTestSupport"),
         .testTarget(name: "GLBUITests", dependencies: ["GLBUI", "GLBRender", "GLBFormat"]),
     ],
     cxxLanguageStandard: .cxx17

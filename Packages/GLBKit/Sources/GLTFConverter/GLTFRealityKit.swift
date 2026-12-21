@@ -63,17 +63,35 @@ func packedStride(for accessor: GLTFAccessor) -> Int {
     return size
 }
 
-func packedFloatArray(for accessor: GLTFAccessor) -> [Float]? {
+// GLBLook: every packed reader throws when its accessor's bytes are out of bounds, checked before
+// any read; `print` → `converterLog` here and below.
+
+/// GLBLook: the float readers below read the buffer view directly, which neither applies sparse
+/// values nor reads a view-less accessor as zeros; `GLTFPackedDataForAccessor` does both.
+fileprivate func packedFloatVectors<Vector>(for accessor: GLTFAccessor, components: Int,
+                                            _ make: (UnsafePointer<Float>) -> Vector) -> [Vector]? {
+    let data = GLTFPackedDataForAccessor(accessor)
+    return data.withUnsafeBytes { raw -> [Vector]? in
+        let floats = raw.bindMemory(to: Float.self)
+        guard floats.count >= accessor.count * components, let base = floats.baseAddress else {
+            converterLog.error("Packed accessor data is short")
+            return nil
+        }
+        return (0..<accessor.count).map { make(base + $0 * components) }
+    }
+}
+func packedFloatArray(for accessor: GLTFAccessor) throws -> [Float]? {
     if accessor.dimension != .scalar { return nil }
     if accessor.componentType != .float {
-        print("[GLTFKit2] Unsupported scalar component type for conversion to packed float array: \(accessor.componentType). Please file an issue if you see this message.")
+        converterLog.warning("Unsupported scalar component type for packed float array: \(accessor.componentType.rawValue)")
         return nil
     }
+    try accessor.checkReadable()
     let data = GLTFPackedDataForAccessor(accessor)
     return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
 }
 
-func packedFloat2Array(for accessor: GLTFAccessor, flipVertically: Bool = false) -> [SIMD2<Float>]? {
+func packedFloat2Array(for accessor: GLTFAccessor, flipVertically: Bool = false) throws -> [SIMD2<Float>]? {
     guard accessor.dimension == .vector2 else { return nil }
     switch accessor.componentType {
     case .float, .unsignedByte, .unsignedShort, .byte, .short:
@@ -81,6 +99,7 @@ func packedFloat2Array(for accessor: GLTFAccessor, flipVertically: Bool = false)
     default:
         return nil
     }
+    try accessor.checkReadable()
     let data = GLTFTransformPackedDataToFloat(GLTFPackedDataForAccessor(accessor), accessor)
     guard data.count == accessor.count * MemoryLayout<SIMD2<Float>>.stride else { return nil }
     return data.withUnsafeBytes { bytes in
@@ -90,16 +109,20 @@ func packedFloat2Array(for accessor: GLTFAccessor, flipVertically: Bool = false)
     }
 }
 
-func packedFloat3Array(for accessor: GLTFAccessor) -> [SIMD3<Float>]? {
+func packedFloat3Array(for accessor: GLTFAccessor) throws -> [SIMD3<Float>]? {
     if (accessor.dimension != .vector3 && accessor.dimension != .vector4) {
         return nil
     }
     if accessor.componentType != .float {
-        print("[GLTFKit2] Unsupported component type for conversion to packed float3 array: \(accessor.componentType). Please file an issue if you see this message.")
+        converterLog.warning("Unsupported component type for packed float3 array: \(accessor.componentType.rawValue)")
         return nil
     }
-
-    guard let bufferView = accessor.bufferView else { return nil }
+    try accessor.checkReadable()
+    guard let bufferView = accessor.bufferView, accessor.sparse == nil else { // GLBLook
+        return packedFloatVectors(for: accessor, components: accessor.dimension == .vector4 ? 4 : 3) {
+            SIMD3($0[0], $0[1], $0[2])
+        }
+    }
     guard let bufferData = bufferView.buffer.data else { return nil }
 
     let vertexCount = accessor.count
@@ -118,15 +141,18 @@ func packedFloat3Array(for accessor: GLTFAccessor) -> [SIMD3<Float>]? {
     return vectors
 }
 
-func packedQuatfArray(for accessor: GLTFAccessor) -> [simd_quatf]? {
+func packedQuatfArray(for accessor: GLTFAccessor) throws -> [simd_quatf]? {
     if accessor.dimension != .vector4 {
         return nil
     }
     if accessor.componentType != .float {
-        print("[GLTFKit2] Unsupported quaternion component type: \(accessor.componentType). Please file an issue if you see this message.")
+        converterLog.warning("Unsupported quaternion component type: \(accessor.componentType.rawValue)")
         return nil
     }
-    guard let bufferView = accessor.bufferView else { return nil }
+    try accessor.checkReadable()
+    guard let bufferView = accessor.bufferView, accessor.sparse == nil else { // GLBLook
+        return packedFloatVectors(for: accessor, components: 4) { simd_quaternion($0[0], $0[1], $0[2], $0[3]) }
+    }
     guard let bufferData = bufferView.buffer.data else { return nil }
     let vertexCount = accessor.count
     let offset = bufferView.offset + accessor.offset
@@ -144,16 +170,18 @@ func packedQuatfArray(for accessor: GLTFAccessor) -> [simd_quatf]? {
     return vectors
 }
 
-func packedFloat4Array(for accessor: GLTFAccessor) -> [SIMD4<Float>]? {
+func packedFloat4Array(for accessor: GLTFAccessor) throws -> [SIMD4<Float>]? {
     if accessor.dimension != .vector4 {
         return nil
     }
     if accessor.componentType != .float {
-        print("[GLTFKit2] Unsupported component type for conversion to packed float4 array: \(accessor.componentType). Please file an issue if you see this message.")
+        converterLog.warning("Unsupported component type for packed float4 array: \(accessor.componentType.rawValue)")
         return nil
     }
-
-    guard let bufferView = accessor.bufferView else { return nil }
+    try accessor.checkReadable()
+    guard let bufferView = accessor.bufferView, accessor.sparse == nil else { // GLBLook
+        return packedFloatVectors(for: accessor, components: 4) { SIMD4($0[0], $0[1], $0[2], $0[3]) }
+    }
     guard let bufferData = bufferView.buffer.data else { return nil }
 
     let vertexCount = accessor.count
@@ -172,7 +200,10 @@ func packedFloat4Array(for accessor: GLTFAccessor) -> [SIMD4<Float>]? {
     return vectors
 }
 
-func packedUInt32Array(for accessor: GLTFAccessor) -> [UInt32]? {
+func packedUInt32Array(for accessor: GLTFAccessor) throws -> [UInt32]? {
+    guard accessor.dimension == .scalar else { return nil } // GLBLook: indices are scalars
+    try accessor.checkReadable()
+    guard accessor.count > 0 else { return [] } // GLBLook: no base address to memcpy into
     guard let bufferView = accessor.bufferView else { return nil }
     guard let bufferData = bufferView.buffer.data else { return nil }
 
@@ -210,10 +241,12 @@ func packedUInt32Array(for accessor: GLTFAccessor) -> [UInt32]? {
     return indices
 }
 
-func packedUShort4Array(for accessor: GLTFAccessor) -> [SIMD4<UInt16>]? {
+func packedUShort4Array(for accessor: GLTFAccessor) throws -> [SIMD4<UInt16>]? {
     if (accessor.componentType != .unsignedByte && accessor.componentType != .unsignedShort) || (accessor.dimension != .vector4) {
         return nil
     }
+    try accessor.checkReadable()
+    guard accessor.count > 0 else { return [] } // GLBLook: no base address to memcpy into
     guard let bufferView = accessor.bufferView else { return nil }
     guard let bufferData = bufferView.buffer.data else { return nil }
 
@@ -253,10 +286,12 @@ func packedUShort4Array(for accessor: GLTFAccessor) -> [SIMD4<UInt16>]? {
     return vectors
 }
 
-func packedFloat4x4(for accessor: GLTFAccessor) -> [simd_float4x4]? {
+func packedFloat4x4(for accessor: GLTFAccessor) throws -> [simd_float4x4]? {
     if (accessor.componentType != .float) || (accessor.dimension != .matrix4) {
         return nil
     }
+    try accessor.checkReadable()
+    guard accessor.count > 0 else { return [] } // GLBLook: `&destPtr[0]` needs an element
     guard let bufferView = accessor.bufferView else { return nil }
     guard let bufferData = bufferView.buffer.data else { return nil }
 
@@ -402,24 +437,32 @@ class GLTFRealityKitResourceContext {
     let commandQueue: MTLCommandQueue
     private var cgImagesForImageIdentifiers = [UUID : CGImage]()
     private var textureResourcesForImageIdentifiers = [UUID : [(RealityKit.TextureResource, ColorMask)]]()
+    /// GLBLook: images no texture could be built from, each once, in the order they failed.
+    private(set) var failedImages = [GLTFImage]()
 
     var defaultMaterial: any Material {
         return RealityKit.SimpleMaterial(color: .init(white: 0.5, alpha: 1.0), isMetallic: false)
     }
 
-    init() {
-        guard let metalDevice = MTLCreateSystemDefaultDevice() else {
-            fatalError("Unable to create Metal system default device")
+    init() throws { // GLBLook: throws instead of trapping
+        guard let metalDevice = MTLCreateSystemDefaultDevice(),
+              let commandQueue = metalDevice.makeCommandQueue() else {
+            throw GLTFConverterError.noMetalDevice
         }
         self.device = metalDevice
-        self.commandQueue = metalDevice.makeCommandQueue()!
+        self.commandQueue = commandQueue
     }
 
     @MainActor func texture(for gltfTextureParams: GLTFTextureParams, channels: ColorMask,
                             semantic: RealityKit.TextureResource.Semantic) -> RealityKit.PhysicallyBasedMaterial.Texture?
     {
         let gltfTexture = gltfTextureParams.texture
-        guard let image = (gltfTexture.basisUSource ?? gltfTexture.webpSource ?? gltfTexture.source) else { return nil }
+        guard let image = (gltfTexture.basisUSource ?? gltfTexture.webpSource ?? gltfTexture.source) else {
+            // GLBLook: ValidatedGLTF drops an image it cannot keep, and notes it, leaving its
+            // textures without one; not counted again here.
+            converterLog.info("Ignored a texture with no image")
+            return nil
+        }
         if let resource = textureResource(for:image, channels: channels, semantic: semantic) {
             let descriptor = MTLSamplerDescriptor(from: gltfTexture.sampler ?? GLTFTextureSampler())
             let sampler = MaterialParameters.Texture.Sampler(descriptor)
@@ -433,12 +476,18 @@ class GLTFRealityKitResourceContext {
             }
             return texture
         }
+        if !failedImages.contains(image) { failedImages.append(image) } // GLBLook
         return nil
     }
 
     @MainActor func textureResource(for gltfImage: GLTFImage, channels: ColorMask,
                                     semantic: RealityKit.TextureResource.Semantic) -> RealityKit.TextureResource?
     {
+        // GLBLook: only in-memory images; GLTFImage reads a `uri` from disk itself.
+        guard gltfImage.uri == nil else {
+            converterLog.error("Ignored an image that names a URI")
+            return nil
+        }
         let existingResources = textureResourcesForImageIdentifiers[gltfImage.identifier]
         if let existingMatch = existingResources?.first(where: { $0.1 == channels })?.0 {
             return existingMatch
@@ -448,7 +497,10 @@ class GLTFRealityKitResourceContext {
         if #available(macOS 15.0, iOS 18.0, visionOS 2.0, *) {
             if gltfImage.inferMediaType() == GLTFMediaTypeKTX2 {
                 let mtlTexture = gltfImage.newTexture(with: device)
-                guard let sourceTexture = mtlTexture else { return nil }
+                guard let sourceTexture = mtlTexture else {
+                    converterLog.error("KTX2 image could not be decoded") // GLBLook
+                    return nil
+                }
                 do {
                     let lowLevelDesc = LowLevelTexture.Descriptor(textureType: sourceTexture.textureType,
                                                                   pixelFormat: sourceTexture.pixelFormat,
@@ -476,7 +528,7 @@ class GLTFRealityKitResourceContext {
                     }
                     return resource
                 } catch {
-                    print("[GLTFKit2] Error occurred when converting KTX2 texture to RealityKit TextureResource: \(error)")
+                    converterLog.error("KTX2 texture conversion failed: \(String(describing: error), privacy: .public)")
                     return nil
                 }
             }
@@ -495,20 +547,26 @@ class GLTFRealityKitResourceContext {
                 cgImagesForImageIdentifiers[gltfImage.identifier] = cgImage
             }
         }
-        guard let originalImage = cgImage else { return nil }
+        guard let originalImage = cgImage else {
+            converterLog.error("Image could not be decoded") // GLBLook
+            return nil
+        }
 
         guard let sourceImage = (channels == .all) ? originalImage :
-                singleChannelImage(from: originalImage, channels: channels) else { return nil }
+                singleChannelImage(from: originalImage, channels: channels) else {
+            converterLog.error("Image channel could not be extracted") // GLBLook
+            return nil
+        }
 
         let options = TextureResource.CreateOptions(semantic: semantic)
-        let resource: TextureResource?
-        #if !os(tvOS)
-        resource = try? TextureResource.generate(from: sourceImage, options: options)
-        #else
-        // TODO: Consolidate into this newer initializer when we drop support for <visionOS 2.0, <macOS 15.0, and <iOS 18.0
-        resource = try? TextureResource(image: sourceImage, options: options)
-        #endif
-        guard let resource else { return nil }
+        // GLBLook: the non-deprecated initializer on every platform; the failure is logged.
+        let resource: TextureResource
+        do {
+            resource = try TextureResource(image: sourceImage, options: options)
+        } catch {
+            converterLog.error("Texture creation failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
         if textureResourcesForImageIdentifiers[gltfImage.identifier] != nil {
             textureResourcesForImageIdentifiers[gltfImage.identifier]!.append((resource, channels))
         } else {
@@ -617,66 +675,67 @@ public class GLTFRealityKitConverter {
         let rootTransforms: [UUID: simd_float4x4]
     }
     private var skinBindings = [SkinBinding]()
+    private let limits: GLTFConversionLimits // GLBLook
+
+    init(limits: GLTFConversionLimits = .standard) { // GLBLook
+        self.limits = limits
+    }
 
     private func sceneMatrix(_ node: GLTFNode?) -> simd_float4x4 {
         guard let node else { return matrix_identity_float4x4 }
         return sceneMatrix(node.parent) * node.matrix
     }
 
-    public static func load(from url: URL) async throws -> RealityKit.Entity {
-        let asset = try GLTFAsset(url: url)
-        if let scene = asset.defaultScene {
-            return await MainActor.run {
-                return convert(scene: scene, asset: asset)
-            }
-        } else {
-            throw NSError(domain: GLTFErrorDomain,
-                          code: GLTFErrorCodeNoDefaultScene,
-                          userInfo: [ NSLocalizedDescriptionKey : "The glTF asset did not specify a default scene" ])
-        }
+    // GLBLook: `load(from:)` (reads a URL) and `convert(scene:)` removed. Conversion throws instead
+    // of trapping, checks task cancellation between nodes, meshes and primitives, and returns the
+    // animations it stored and skipped and the images it could not use instead of dropping them
+    // silently.
+    @MainActor public static func convert(scene: GLTFScene, asset: GLTFAsset?,
+                                          limits: GLTFConversionLimits = .standard) throws -> GLTFConversionResult {
+        let instance = GLTFRealityKitConverter(limits: limits)
+        return try instance.convert(scene: scene, asset: asset)
     }
 
-    @MainActor public static func convert(scene: GLTFScene) -> RealityKit.Entity {
-        let instance = GLTFRealityKitConverter()
-        return instance.convert(scene: scene, asset: nil)
-    }
-
-    @MainActor public static func convert(scene: GLTFScene, asset: GLTFAsset?) -> RealityKit.Entity {
-        let instance = GLTFRealityKitConverter()
-        return instance.convert(scene: scene, asset: asset)
-    }
-
-    @MainActor func convert(scene: GLTFScene, asset: GLTFAsset? = nil) -> RealityKit.Entity {
-        let context = GLTFRealityKitResourceContext()
+    @MainActor func convert(scene: GLTFScene, asset: GLTFAsset? = nil) throws -> GLTFConversionResult {
+        let context = try GLTFRealityKitResourceContext()
 
         if let extensions = asset?.extensionsUsed, extensions.contains("KHR_materials_pbrSpecularGlossiness") {
-            print("[GLTFKit2] This asset uses a deprecated extension (KHR_materials_pbrSpecularGlossiness). Material appearance may suffer.")
+            converterLog.notice("Asset uses the deprecated KHR_materials_pbrSpecularGlossiness; appearance may suffer")
         }
 
         let rootEntity = Entity()
         rootEntity.name = "glTF_\(scene.name ?? "Scene")_Root"
 
-        do {
-            let rootNodes = try scene.nodes.compactMap { try self.convert(node: $0, context: context) }
+        let rootNodes = try scene.nodes.map { try self.convert(node: $0, context: context) }
 
-            for rootNode in rootNodes {
-                rootEntity.addChild(rootNode)
-            }
-        } catch {
-            fatalError("Error when converting scene: \(error)")
+        for rootNode in rootNodes {
+            rootEntity.addChild(rootNode)
         }
 
+        var storedAnimations = [GLTFConversionResult.Animation]()
+        var skippedAnimations = [GLTFConversionResult.Animation]()
         if #available(macOS 14.0, iOS 17.0, visionOS 2.0, *) {
-            for animation in asset?.animations ?? [] {
-                let rkAnimation = try? convert(animation: animation)
-                rkAnimation?.store(in: rootEntity)
+            for (index, animation) in (asset?.animations ?? []).enumerated() {
+                try checkNotCancelled()
+                let name = animation.name ?? nameGenerator.nextUniqueName(prefix: "Animation")
+                let reference = GLTFConversionResult.Animation(index: index, name: animation.name)
+                do {
+                    try convert(animation: animation, name: name).store(in: rootEntity)
+                    storedAnimations.append(reference)
+                } catch {
+                    converterLog.error("Skipped animation \(index): \(String(describing: error), privacy: .public)")
+                    skippedAnimations.append(reference)
+                }
             }
         }
 
-        return rootEntity
+        return GLTFConversionResult(entity: rootEntity, storedAnimations: storedAnimations,
+                                    skippedAnimations: skippedAnimations,
+                                    failedImages: context.failedImages.map(\.name))
     }
 
     @MainActor func convert(node gltfNode: GLTFNode, context: GLTFRealityKitResourceContext) throws -> RealityKit.Entity {
+        try checkNotCancelled() // GLBLook
         let nodeEntity = ModelEntity()
 
         // TODO: This only ensures uniqueness for unnamed nodes; the asset could still contain duplicate names.
@@ -692,7 +751,7 @@ public class GLTFRealityKitConverter {
         if #available(macOS 15.0, iOS 18.0, visionOS 2.0, *) {
             if let skin = gltfNode.skin {
                 var roots = [UUID: simd_float4x4]()
-                if let meshSkeleton = convert(skin: skin, meshMatrix: sceneMatrix(gltfNode), rootTransforms: &roots) {
+                if let meshSkeleton = try convert(skin: skin, meshMatrix: sceneMatrix(gltfNode), rootTransforms: &roots) {
                     skeleton = meshSkeleton
                     skinBindings.append(SkinBinding(path: path, joints: skin.joints, rootTransforms: roots))
                 }
@@ -779,7 +838,7 @@ public class GLTFRealityKitConverter {
     #if compiler(>=6.0) || os(visionOS)
     @available(macOS 15.0, iOS 18.0, visionOS 2.0, *)
     func convert(skin gltfSkin: GLTFSkin, meshMatrix: simd_float4x4,
-                 rootTransforms: inout [UUID: simd_float4x4]) -> MeshResource.Skeleton? {
+                 rootTransforms: inout [UUID: simd_float4x4]) throws -> MeshResource.Skeleton? { // GLBLook: throws
         let skeletonName = gltfSkin.name ?? nameGenerator.nextUniqueName(prefix: "Skin")
         let jointNames = gltfSkin.joints.compactMap { return $0.name }
 
@@ -802,28 +861,35 @@ public class GLTFRealityKitConverter {
             return Transform(matrix: root * node.matrix)
         }
 
-        let ibmMatrices = {
-            if let ibmAccessor = gltfSkin.inverseBindMatrices, let matrices = packedFloat4x4(for: ibmAccessor) {
+        let ibmMatrices = try {
+            if let ibmAccessor = gltfSkin.inverseBindMatrices, let matrices = try packedFloat4x4(for: ibmAccessor) {
                 return matrices
             } else {
                 return [simd_float4x4](repeating: matrix_identity_float4x4, count: jointNames.count)
             }
         }()
 
-        return MeshResource.Skeleton(id: skeletonName, jointNames: jointNames,
-                                     inverseBindPoseMatrices: ibmMatrices, restPoseTransforms: restPose,
-                                     parentIndices: jointParents)
+        let skeleton = MeshResource.Skeleton(id: skeletonName, jointNames: jointNames,
+                                             inverseBindPoseMatrices: ibmMatrices, restPoseTransforms: restPose,
+                                             parentIndices: jointParents)
+        // GLBLook: RealityKit returns nil for joint arrays it cannot use; the meshes then skip
+        // their joint influences.
+        if skeleton == nil { converterLog.notice("Skin has no usable skeleton; its meshes draw unskinned") }
+        return skeleton
     }
     #endif
 
     @MainActor func convert(mesh gltfMesh: GLTFMesh, skeleton: Any? /*MeshResource.Skeleton?*/ = nil,
                             context: GLTFRealityKitResourceContext) throws -> RealityKit.ModelComponent?
     {
+        try checkNotCancelled() // GLBLook
         var skeletonID: String?
+        var jointCount = 0 // GLBLook: bounds the JOINTS_0 values
         #if compiler(>=6.0) || os(visionOS)
         if #available(macOS 15.0, iOS 18.0, *) {
             if let skeleton = skeleton as? MeshResource.Skeleton {
                 skeletonID = skeleton.id
+                jointCount = skeleton.joints.count
             }
         }
         #endif
@@ -832,8 +898,10 @@ public class GLTFRealityKitConverter {
         var primitiveMaterialIndex: Int = 0
         let blendShapeNames = gltfMesh.blendShapeNames
         let partsAndMaterials = try gltfMesh.primitives.compactMap { primitive -> PartMaterialPair? in
-            if let part = self.convert(primitive: primitive, materialIndex: primitiveMaterialIndex, 
-                                       skeletonID: skeletonID, blendShapeNames: blendShapeNames, context: context)
+            try checkNotCancelled() // GLBLook
+            if let part = try self.convert(primitive: primitive, materialIndex: primitiveMaterialIndex,
+                                           skeletonID: skeletonID, jointCount: jointCount,
+                                           blendShapeNames: blendShapeNames, context: context)
             {
                 let material = try self.convert(material: primitive.material, context: context)
                 primitiveMaterialIndex += 1
@@ -871,20 +939,33 @@ public class GLTFRealityKitConverter {
         return modelComponent
     }
 
+    // GLBLook: throws when attribute counts differ, an index or joint index is out of range, or an
+    // accessor is unreadable; skips a primitive without float positions, and joint influences
+    // without a skeleton.
     func convert(primitive gltfPrimitive: GLTFPrimitive, materialIndex: Int = 0, skeletonID: String? = nil,
-                 blendShapeNames: [String], context: GLTFRealityKitResourceContext) -> RealityKit.MeshResource.Part?
+                 jointCount: Int = 0,
+                 blendShapeNames: [String], context: GLTFRealityKitResourceContext) throws -> RealityKit.MeshResource.Part?
     {
         if gltfPrimitive.primitiveType != .triangles {
             return nil
+        }
+        let vertexCount = try gltfPrimitive.checkedVertexCount() // GLBLook
+        var hasPositions = false // GLBLook
+        // GLBLook: zero positions or indices draw nothing, and are what an undecodable Draco
+        // primitive leaves; zeros elsewhere are read as the spec says.
+        if gltfPrimitive.attribute(forName: "POSITION")?.accessor.readsAsZeros == true
+            || gltfPrimitive.indices?.readsAsZeros == true {
+            throw GLTFConverterError.invalidAccessor("no data")
         }
 
         let partName = nameGenerator.nextUniqueName(prefix: "Primitive")
         var part = MeshResource.Part(id: partName, materialIndex: materialIndex)
 
         if let positionAttribute = gltfPrimitive.attribute(forName: "POSITION"),
-           let positionArray = packedFloat3Array(for: positionAttribute.accessor)
+           let positionArray = try packedFloat3Array(for: positionAttribute.accessor)
         {
             part[MeshBuffers.positions] = MeshBuffers.Positions(positionArray)
+            hasPositions = true // GLBLook
 
             #if compiler(>=6.0)
             if #available(macOS 15.0, iOS 18.0, visionOS 2.0, *) {
@@ -894,6 +975,7 @@ public class GLTFRealityKitConverter {
                     let offsets: [SIMD3<Float>]
                     if let accessor = target.first(where: { $0.name == "POSITION" })?.accessor,
                        accessor.dimension == .vector3, accessor.count == positionArray.count {
+                        try accessor.checkReadable() // GLBLook
                         let data = GLTFTransformPackedDataToFloat(GLTFPackedDataForAccessor(accessor), accessor)
                         guard data.count == accessor.count * 12 else { continue }
                         let view = PackedFloat3View(data)
@@ -907,32 +989,43 @@ public class GLTFRealityKitConverter {
             #endif
         }
 
+        guard hasPositions else { return nil } // GLBLook
+
+        // GLBLook: zero normals, tangents or weights mean nothing; RealityKit draws better without.
         if let normalAttribute = gltfPrimitive.attribute(forName: "NORMAL"),
-           let normalArray = packedFloat3Array(for: normalAttribute.accessor)
+           !normalAttribute.accessor.readsAsZeros,
+           let normalArray = try packedFloat3Array(for: normalAttribute.accessor)
         {
             part[MeshBuffers.normals] = MeshBuffers.Normals(normalArray)
         }
 
         if let tangentAttribute = gltfPrimitive.attribute(forName: "TANGENT"),
-           let tangentArray = packedFloat3Array(for: tangentAttribute.accessor)
+           !tangentAttribute.accessor.readsAsZeros,
+           let tangentArray = try packedFloat3Array(for: tangentAttribute.accessor)
         {
             part[MeshBuffers.tangents] = MeshBuffers.Tangents(tangentArray)
         }
 
         for (index, semantic) in GLTFRealityKitResourceContext.textureCoordinateSemantics.enumerated() {
             if let attribute = gltfPrimitive.attribute(forName: "TEXCOORD_\(index)"),
-               let coords = packedFloat2Array(for: attribute.accessor, flipVertically: true) {
+               let coords = try packedFloat2Array(for: attribute.accessor, flipVertically: true) {
                 part[semantic] = MeshBuffers.TextureCoordinates(coords)
             }
         }
 
         #if compiler(>=6.0) || os(visionOS)
         if #available(macOS 15.0, iOS 18.0, *) {
-            if let joints0Attribute = gltfPrimitive.attribute(forName: "JOINTS_0"),
+            if let skeletonID, // GLBLook: influences without a skeleton bind nothing
+               let joints0Attribute = gltfPrimitive.attribute(forName: "JOINTS_0"),
                let weights0Attribute = gltfPrimitive.attribute(forName: "WEIGHTS_0"),
-               let jointsArray = packedUShort4Array(for: joints0Attribute.accessor),
-               let weightsArray = packedFloat4Array(for: weights0Attribute.accessor)
+               !weights0Attribute.accessor.readsAsZeros,
+               let jointsArray = try packedUShort4Array(for: joints0Attribute.accessor),
+               let weightsArray = try packedFloat4Array(for: weights0Attribute.accessor)
             {
+                // GLBLook: every joint index names a joint of the skeleton
+                guard jointsArray.allSatisfy({ Int($0.max()) < jointCount }) else {
+                    throw GLTFConverterError.invalidPrimitive("joint index out of range")
+                }
                 let weightsPerVertex = 4
                 func jointInfluences(forJoints joints: [SIMD4<UInt16>], weights: [SIMD4<Float>]) -> [MeshJointInfluence] {
                     return zip(joints, weights).reduce(into: [MeshJointInfluence]()) { partialResult, jointsAndWeights in
@@ -958,10 +1051,17 @@ public class GLTFRealityKitConverter {
 
         // TODO: Support explicit bitangents and other user attributes?
 
-        if let indexAccessor = gltfPrimitive.indices, let indices = packedUInt32Array(for: indexAccessor) {
+        // GLBLook: whole triangles only, every index below the vertex count. Draco output reaches
+        // here unvalidated.
+        if let indexAccessor = gltfPrimitive.indices, let indices = try packedUInt32Array(for: indexAccessor) {
+            guard indices.count % 3 == 0, indices.allSatisfy({ Int($0) < vertexCount }) else {
+                throw GLTFConverterError.invalidPrimitive("index out of range")
+            }
             part.triangleIndices = MeshBuffers.TriangleIndices(indices)
         } else {
-            let vertexCount = gltfPrimitive.attribute(forName: "POSITION")?.accessor.count ?? 0
+            guard vertexCount % 3 == 0, vertexCount <= UInt32.max else {
+                throw GLTFConverterError.invalidPrimitive("vertex count is not whole triangles")
+            }
             let indices = [UInt32](UInt32(0)..<UInt32(vertexCount))
             part.triangleIndices = MeshBuffers.TriangleIndices(indices)
         }
@@ -991,6 +1091,12 @@ public class GLTFRealityKitConverter {
             throw NSError(domain: GLTFErrorDomain,
                           code: GLTFErrorCodeRequiredAttributeMissing,
                           userInfo: [ NSLocalizedDescriptionKey : "A Gaussian splatting primitive did not contain required attribute KHR_gaussian_splatting:OPACITY" ])
+        }
+        // GLBLook: every attribute readable with one count, in the layouts the buffers below assume.
+        _ = try gltfPrimitive.checkedVertexCount()
+        guard positionAttribute.accessor.dimension == .vector3, rotationAttribute.accessor.dimension == .vector4,
+              scaleAttribute.accessor.dimension == .vector3, opacityAttribute.accessor.dimension == .scalar else {
+            throw GLTFConverterError.invalidPrimitive("Gaussian splat attribute layout")
         }
         let splatCount = positionAttribute.accessor.count
         let positionBuffer = try makeSplatBuffer(for: positionAttribute.accessor)
@@ -1056,6 +1162,10 @@ public class GLTFRealityKitConverter {
             guard attrs.count == coeffCount else { break }
             coeffAttrs.append(contentsOf: attrs)
             degree = d
+        }
+        // GLBLook: PackedFloat3View traps on a short accessor; counts are checked by the caller.
+        guard coeffAttrs.allSatisfy({ $0.accessor.dimension == .vector3 }) else {
+            throw GLTFConverterError.invalidPrimitive("spherical harmonics layout")
         }
         let splatStride = coeffAttrs.count * MemoryLayout<Float>.stride * 3
         let shDescriptor = LowLevelBuffer.Descriptor(capacity: alignUp(splatCount * splatStride))
@@ -1238,22 +1348,33 @@ public class GLTFRealityKitConverter {
 
     #if compiler(>=6.0)
     @available(macOS 15.0, iOS 18.0, visionOS 2.0, *)
+    // GLBLook: throws on a malformed sampler or one over the sampling caps, so the clip is skipped
+    // and reported; nil still means "no blend shapes to animate".
     private func weightAnimation(_ sampler: GLTFAnimationSampler, names: [String],
-                                 path: BindTarget.EntityPath) -> AnimationDefinition? {
+                                 path: BindTarget.EntityPath, samplesUsed: inout Int) throws -> AnimationDefinition? {
         let mode = sampler.interpolationMode
         let count = names.count
         let stride = mode == .cubic ? 3 * count : count
-        guard count > 0, let times = packedFloatArray(for: sampler.input),
+        guard count > 0 else { return nil }
+        guard let times = try packedFloatArray(for: sampler.input),
               let start = times.first, let end = times.last,
-              let values = packedFloatArray(for: sampler.output),
-              values.count == times.count * stride else { return nil }
+              let values = try packedFloatArray(for: sampler.output),
+              values.count == times.count * stride else {
+            throw GLTFConverterError.invalidAnimation("weights sampler")
+        }
+        try checkKeyTimes(times)
 
         // Sample uniformly like transform animations, including the exact last key.
         let duration = end - start
-        guard duration.isFinite, duration >= 0, duration * 30 < Float(Int.max) else { return nil }
+        guard duration.isFinite, duration >= 0, Double(duration) * 30 < Double(limits.maxAnimationFrames) else {
+            throw GLTFConverterError.invalidAnimation("weights duration")
+        }
         let intervals = max(times.count - 1, Int(ceil(duration * 30)))
         let interval = intervals > 0 ? duration / Float(intervals) : 1 / 30
-        guard interval > 0 else { return nil }
+        guard interval > 0, intervals < limits.maxAnimationFrames else {
+            throw GLTFConverterError.invalidAnimation("weights frame count")
+        }
+        try limits.charge(frames: intervals + 1, tracks: count, to: &samplesUsed)
         var key = 0
         var frames = [BlendShapeWeights]()
         for frame in 0...intervals {
@@ -1286,7 +1407,8 @@ public class GLTFRealityKitConverter {
     }
     #endif
 
-    func convert(animation: GLTFAnimation) throws -> AnimationResource {
+    // GLBLook: the caller names the clip, so a skipped clip is reported under the same name.
+    func convert(animation: GLTFAnimation, name: String) throws -> AnimationResource {
         let groupedChannels = animation.channels.reduce(into: [UUID : [GLTFAnimationChannel]]()) { partialResult, channel in
             guard let targetIdentifier = channel.target.node?.identifier else { return }
             if let _ = partialResult[targetIdentifier] {
@@ -1295,7 +1417,7 @@ public class GLTFRealityKitConverter {
                 partialResult[targetIdentifier] = [channel]
             }
         }
-        let name = animation.name ?? nameGenerator.nextUniqueName(prefix: "Animation")
+        var samplesUsed = 0 // GLBLook: frames × tracks sampled so far for this clip
 
         struct AnimatedJointData {
             var samplers = [UUID: GLTFTransformSampler]()
@@ -1311,7 +1433,8 @@ public class GLTFRealityKitConverter {
             if #available(macOS 15.0, iOS 18.0, visionOS 2.0, *),
                let channel = channels.first(where: { $0.target.path == GLTFAnimationPath.weights.rawValue }),
                let names = targetNode.mesh?.blendShapeNames,
-               let animation = weightAnimation(channel.sampler, names: names, path: path) {
+               let animation = try weightAnimation(channel.sampler, names: names, path: path,
+                                                   samplesUsed: &samplesUsed) {
                 animations.append(animation)
             }
             #endif
@@ -1319,7 +1442,7 @@ public class GLTFRealityKitConverter {
             let rotationChannel = channels.first { $0.target.path == GLTFAnimationPath.rotation.rawValue }
             let scaleChannel = channels.first { $0.target.path == GLTFAnimationPath.scale.rawValue }
             guard translationChannel != nil || rotationChannel != nil || scaleChannel != nil else { continue }
-            let transformSampler = GLTFTransformSampler(target: targetNode,
+            let transformSampler = try GLTFTransformSampler(target: targetNode,
                                                         translationChannel: translationChannel,
                                                         rotationChannel: rotationChannel,
                                                         scaleChannel: scaleChannel,
@@ -1330,6 +1453,11 @@ public class GLTFRealityKitConverter {
                 jointAnimation.maxTime = max(jointAnimation.maxTime, transformSampler.endTime)
                 jointAnimation.sampleInterval = min(jointAnimation.sampleInterval, transformSampler.recommendedSampleInterval)
             } else {
+                // GLBLook: frame count from file times is capped before anything is allocated
+                let frameCount = try limits.checkedFrameCount(start: transformSampler.startTime,
+                                                              end: transformSampler.endTime,
+                                                              interval: transformSampler.recommendedSampleInterval)
+                try limits.charge(frames: frameCount, tracks: 1, to: &samplesUsed)
                 let frames = stride(from: transformSampler.startTime,
                                     through: transformSampler.endTime,
                                     by: transformSampler.recommendedSampleInterval).map
@@ -1347,6 +1475,12 @@ public class GLTFRealityKitConverter {
             }
         }
         if !jointAnimation.samplers.isEmpty {
+            // GLBLook: as above, for every joint track and every skin that binds it
+            let frameCount = try limits.checkedFrameCount(start: jointAnimation.minTime,
+                                                          end: jointAnimation.maxTime,
+                                                          interval: jointAnimation.sampleInterval)
+            try limits.charge(frames: frameCount, tracks: jointAnimation.samplers.count * max(1, skinBindings.count),
+                              to: &samplesUsed)
             let times = stride(from: jointAnimation.minTime, through: jointAnimation.maxTime,
                                by: jointAnimation.sampleInterval)
             let samples = jointAnimation.samplers.mapValues { sampler in
